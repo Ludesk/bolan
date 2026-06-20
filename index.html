@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bolån – rörligt vs bundet över 20 år</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+<script crossorigin src="https://unpkg.com/recharts@2/umd/Recharts.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+<style>
+  html, body, #root { height: 100%; }
+  body { margin: 0; background: #ECEFEE; }
+</style>
+</head>
+<body>
+<div id="root"><div style="font-family:system-ui;color:#5A6763;padding:24px">Laddar…</div></div>
+<noscript>Den här sidan behöver JavaScript påslaget.</noscript>
+<script type="text/babel" data-presets="react">
+
+const { useState, useRef, useMemo } = React;
+const { ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell } = Recharts;
+function Icon({ size = 16, color = "currentColor", fill = "none", children }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: "inline-block", verticalAlign: "middle", flexShrink: 0 }}>{children}</svg>;
+}
+const Info = (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></Icon>;
+const Shield = (p) => <Icon {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></Icon>;
+const Zap = (p) => <Icon {...p}><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></Icon>;
+const Crown = (p) => <Icon {...p}><path d="M2 18h20l-2-9-5 4-3-7-3 7-5-4z"/></Icon>;
+const Pencil = (p) => <Icon {...p}><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></Icon>;
+const ChevronDown = (p) => <Icon {...p}><path d="m6 9 6 6 6-6"/></Icon>;
+const ChevronUp = (p) => <Icon {...p}><path d="m18 15-6-6-6 6"/></Icon>;
+
+
+
+
+
+/* ------------------------------------------------------------------ *
+ * Palette — cool stone ground; "trygghet" reads warm, "rörlighet"
+ * reads cool. Binding length runs cool → warm so the colour encodes
+ * how much certainty you buy. Figures are set in a monospaced ledger
+ * face. Signature: a draw-it-yourself per-year rate path.
+ * ------------------------------------------------------------------ */
+const C = {
+  ground: "#ECEFEE", surface: "#FFFFFF", surfaceAlt: "#F5F8F7",
+  border: "#D9E0DE", borderSoft: "#E7ECEA",
+  ink: "#13211E", muted: "#5A6763", faint: "#8A9591",
+  teal: "#0F8B86", tealSoft: "#D8EAE8", win: "#1B9C5E", warm: "#C45C2B",
+};
+const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, sans-serif";
+
+const BIND = [
+  { key: "3m", label: "3 mån", kind: "rörlig", months: 3, premium: 0.0, color: "#0F8B86" },
+  { key: "1y", label: "1 år", kind: "bunden", months: 12, premium: 0.10, color: "#E0A93E" },
+  { key: "2y", label: "2 år", kind: "bunden", months: 24, premium: 0.20, color: "#D98E36" },
+  { key: "3y", label: "3 år", kind: "bunden", months: 36, premium: 0.30, color: "#CF7430" },
+  { key: "5y", label: "5 år", kind: "bunden", months: 60, premium: 0.50, color: "#C45C2B" },
+  { key: "10y", label: "10 år", kind: "bunden", months: 120, premium: 0.80, color: "#A83C1E" },
+];
+
+const YEARS = 20;
+const STEP = 0.25;
+
+// Expand sparse keypoints [year(1..20), rate] into one value per loan-year.
+function expand(points) {
+  const out = new Array(YEARS);
+  for (let k = 0; k < YEARS; k++) {
+    const yr = k + 1;
+    let a = points[0], b = points[points.length - 1];
+    for (let j = 0; j < points.length - 1; j++) {
+      if (yr >= points[j][0] && yr <= points[j + 1][0]) { a = points[j]; b = points[j + 1]; break; }
+    }
+    const [y0, v0] = a, [y1, v1] = b;
+    const v = y1 === y0 ? v0 : v0 + (v1 - v0) * ((yr - y0) / (y1 - y0));
+    out[k] = Math.round(v / STEP) * STEP;
+  }
+  return out;
+}
+const PRESETS = {
+  "Liknande 2005–2025": expand([[1,2.5],[3,4.0],[4,5.0],[5,2.0],[6,1.0],[10,1.2],[16,1.4],[18,4.2],[20,3.6]]),
+  "Stadigt stigande": expand([[1,1.0],[20,4.8]]),
+  "Stadigt sjunkande": expand([[1,4.5],[20,1.0]]),
+  "Platt & lågt": expand([[1,1.5],[20,1.6]]),
+  "Oväntad räntechock": expand([[1,1.2],[7,1.2],[8,4.8],[9,4.6],[11,2.4],[20,2.2]]),
+  "Berg-och-dalbana": expand([[1,2.0],[3,4.3],[5,1.4],[8,4.0],[11,1.6],[14,4.0],[17,1.6],[20,3.6]]),
+};
+
+const fmtKr = (v) => Math.round(v).toLocaleString("sv-SE") + " kr";
+const fmtK = (v) => Math.round(v / 1000).toLocaleString("sv-SE") + "k";
+const fmtPct = (v) => v.toFixed(2).replace(".", ",") + " %";
+
+/* ---------- model ---------- */
+// Short rate is constant within each loan-year (a staircase you control).
+function buildShortPath(rates) {
+  const path = new Array(361);
+  for (let m = 0; m <= 360; m++) {
+    const yi = m >= 240 ? YEARS - 1 : Math.floor(m / 12);
+    path[m] = rates[Math.min(yi, YEARS - 1)];
+  }
+  return path;
+}
+function buildBalance(L, amortPct) {
+  const mp = (amortPct / 100 * L) / 12;
+  const bal = new Array(240), prin = new Array(240);
+  for (let m = 0; m < 240; m++) {
+    const b = Math.max(L - mp * m, 0);
+    bal[m] = b; prin[m] = Math.min(mp, b);
+  }
+  return { bal, prin };
+}
+// Locked rate = blend(market expectation of future short avg, today's rate) + premium.
+function lockedRate(path, s, term, foresight, premium) {
+  let sum = 0;
+  for (let k = 0; k < term; k++) sum += path[Math.min(s + k, 360)];
+  const expected = sum / term;
+  const today = path[s];
+  return foresight * expected + (1 - foresight) * today + premium;
+}
+function simulate(b, path, bal, prin, foresight) {
+  const term = b.months;
+  const rate = new Array(240).fill(0);
+  for (let s = 0; s < 240; s += term) {
+    const r = lockedRate(path, s, term, foresight, b.premium);
+    for (let m = s; m < Math.min(s + term, 240); m++) rate[m] = r;
+  }
+  let totalInt = 0, balTime = 0, maxPay = -Infinity;
+  const payment = new Array(240);
+  for (let m = 0; m < 240; m++) {
+    const im = rate[m] / 100 / 12 * bal[m];
+    totalInt += im; balTime += bal[m] / 12;
+    const pay = im + prin[m]; payment[m] = pay;
+    if (pay > maxPay) maxPay = pay;
+  }
+  const avgRate = balTime > 0 ? (totalInt / balTime) * 100 : 0;
+  return { ...b, rate, payment, totalInt, avgRate, maxPay };
+}
+
+/* ---------- draw-your-own rate path ---------- */
+function RateEditor({ rates, setRates, onUserEdit }) {
+  const ref = useRef(null);
+  const dragging = useRef(false);
+  const [active, setActive] = useState(null);
+  const VBW = 1000, VBH = 300, RMAX = 15;
+  const pL = 6, pR = 994, pT = 14, pB = 272;
+  const colW = (pR - pL) / YEARS;
+  const yOf = (r) => pT + (1 - r / RMAX) * (pB - pT);
+  const xc = (yr) => pL + (yr - 0.5) * colW;
+
+  const apply = (clientX, clientY) => {
+    const el = ref.current; if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vx = (clientX - rect.left) / rect.width * VBW;
+    const vy = (clientY - rect.top) / rect.height * VBH;
+    let i = Math.floor((vx - pL) / colW);
+    i = Math.max(0, Math.min(YEARS - 1, i));
+    let r = (1 - (vy - pT) / (pB - pT)) * RMAX;
+    r = Math.max(0, Math.min(RMAX, Math.round(r / STEP) * STEP));
+    setActive(i);
+    setRates((prev) => { if (prev[i] === r) return prev; const n = prev.slice(); n[i] = r; return n; });
+    onUserEdit && onUserEdit();
+  };
+  const down = (e) => { dragging.current = true; e.currentTarget.setPointerCapture?.(e.pointerId); apply(e.clientX, e.clientY); };
+  const move = (e) => { if (dragging.current) apply(e.clientX, e.clientY); };
+  const up = () => { dragging.current = false; };
+
+  let top = "";
+  for (let i = 0; i < YEARS; i++) {
+    const x0 = pL + i * colW, x1 = pL + (i + 1) * colW, y = yOf(rates[i]);
+    top += (i === 0 ? `M ${x0} ${y}` : ` L ${x0} ${y}`) + ` L ${x1} ${y}`;
+  }
+  const area = `M ${pL} ${pB}` + top.slice(1) + ` L ${pR} ${pB} Z`;
+  const yLabels = [0, 5, 10, 15];
+  const xLabels = [1, 5, 10, 15, 20];
+
+  return (
+    <div style={{ position: "relative", width: "100%" }}>
+      <div style={{
+        position: "absolute", top: 6, right: 8, zIndex: 2, fontFamily: MONO, fontSize: 12,
+        color: active != null ? C.teal : C.faint, background: C.surface, padding: "2px 7px",
+        borderRadius: 6, border: `1px solid ${C.borderSoft}`,
+      }}>
+        {active != null ? `År ${active + 1}: ${fmtPct(rates[active])}` : "Dra för att rita"}
+      </div>
+      <svg ref={ref} viewBox={`0 0 ${VBW} ${VBH}`} preserveAspectRatio="none"
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
+        style={{
+          width: "100%", height: 200, display: "block", touchAction: "none", cursor: "crosshair",
+          background: C.surfaceAlt, borderRadius: 10, border: `1px solid ${C.borderSoft}`,
+        }}>
+        {yLabels.map((r) => (
+          <line key={r} x1={pL} x2={pR} y1={yOf(r)} y2={yOf(r)} stroke={C.borderSoft} strokeWidth={1} />
+        ))}
+        {active != null && (
+          <line x1={xc(active + 1)} x2={xc(active + 1)} y1={pT} y2={pB}
+            stroke={C.teal} strokeWidth={1} strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
+        )}
+        <path d={area} fill={C.tealSoft} opacity={0.75} />
+        <path d={top} fill="none" stroke={C.teal} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+      </svg>
+      {yLabels.map((r) => (
+        <div key={r} style={{
+          position: "absolute", left: 4, top: `${(yOf(r) / VBH) * 100}%`, transform: "translateY(-50%)",
+          fontFamily: MONO, fontSize: 10, color: C.faint, background: C.surfaceAlt, padding: "0 3px",
+        }}>{r} %</div>
+      ))}
+      {xLabels.map((yr) => (
+        <div key={yr} style={{
+          position: "absolute", left: `${(xc(yr) / VBW) * 100}%`, bottom: 2, transform: "translateX(-50%)",
+          fontFamily: MONO, fontSize: 10, color: C.faint,
+        }}>{yr}</div>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- generic slider ---------- */
+function SliderRow({ label, value, min, max, step, onChange, fmt, accent }) {
+  return (
+    <div className="flex items-center gap-3 py-1">
+      <span style={{ color: C.muted, width: 52, fontSize: 13 }} className="shrink-0">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full" style={{ accentColor: accent || C.teal }} />
+      <span style={{ fontFamily: MONO, color: C.ink, width: 64, fontSize: 13 }} className="shrink-0 text-right">{fmt(value)}</span>
+    </div>
+  );
+}
+
+function App() {
+  const [rates, setRates] = useState(PRESETS["Liknande 2005–2025"]);
+  const [activePreset, setActivePreset] = useState("Liknande 2005–2025");
+  const [loan, setLoan] = useState(3_000_000);
+  const [amort, setAmort] = useState(2);
+  const [foresight, setForesight] = useState(0.7);
+  const [afterTax, setAfterTax] = useState(false);
+  const [selectedKey, setSelectedKey] = useState("3y");
+  const [premiums, setPremiums] = useState(Object.fromEntries(BIND.map((b) => [b.key, b.premium])));
+  const [showHow, setShowHow] = useState(false);
+  const [showAdv, setShowAdv] = useState(false);
+  const [showFhelp, setShowFhelp] = useState(false);
+
+  const applyPreset = (name) => { setRates(PRESETS[name]); setActivePreset(name); };
+
+  const model = useMemo(() => {
+    const path = buildShortPath(rates);
+    const { bal, prin } = buildBalance(loan, amort);
+    const binds = BIND.map((b) => ({ ...b, premium: premiums[b.key] }));
+    const results = binds.map((b) => simulate(b, path, bal, prin, foresight));
+    const taxF = afterTax ? 0.7 : 1;
+    results.forEach((r) => { r.totalShown = r.totalInt * taxF; });
+
+    const cheapest = results.reduce((a, b) => (b.totalShown < a.totalShown ? b : a));
+    const dearest = results.reduce((a, b) => (b.totalShown > a.totalShown ? b : a));
+    const variable = results.find((r) => r.key === "3m");
+    const selected = results.find((r) => r.key === selectedKey);
+
+    const ratePath = [];
+    for (let m = 0; m <= 240; m++) {
+      ratePath.push({ year: +(m / 12).toFixed(3), short: path[m], locked: selected.rate[Math.min(m, 239)] });
+    }
+    const paymentData = [];
+    for (let m = 0; m < 240; m++) {
+      paymentData.push({ year: +(m / 12).toFixed(3), variable: variable.payment[m], selected: selected.payment[m] });
+    }
+    const costData = results.map((r) => ({ name: r.label, kind: r.kind, total: r.totalShown, color: r.color, isMin: r.key === cheapest.key }));
+    return { results, cheapest, dearest, variable, selected, ratePath, paymentData, costData };
+  }, [rates, loan, amort, foresight, afterTax, selectedKey, premiums]);
+
+  const { cheapest, dearest, variable, selected } = model;
+  const spread = dearest.totalShown - cheapest.totalShown;
+  const selVsVar = selected.totalShown - variable.totalShown;
+  const taxNote = afterTax ? "efter 30 % ränteavdrag" : "före ränteavdrag";
+
+  let lesson;
+  if (foresight >= 0.95)
+    lesson = "Med full framförhållning speglar de bundna räntorna exakt vart räntan är på väg. Då kostar bindning precis premien extra och kan aldrig vinna — det är därför rörligt ”nästan alltid” vunnit historiskt.";
+  else if (cheapest.key !== "3m")
+    lesson = `Här vinner ${cheapest.label}s bindning — men bara för att räntan steg mer än marknaden hunnit prisa in när lånet bands. Det var precis det som hände för dem som band strax före 2022.`;
+  else
+    lesson = "Rörligt vinner i det här scenariot. Vill du se när bindning faktiskt lönar sig: rita en brant, oväntad uppgång och dra ner marknadens framförhållning.";
+
+  const fhBand = foresight >= 0.8
+    ? { t: "Marknaden gissar nästan rätt – bindning kan i princip bara kosta premien extra.", c: C.warm }
+    : foresight <= 0.45
+    ? { t: "Marknaden överraskas lätt – binder du före en oväntad uppgång kan du vinna.", c: C.win }
+    : { t: "Marknaden ser en del av rörelsen i förväg, men inte allt.", c: C.muted };
+
+  const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14 };
+  const tipBox = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 10px", fontFamily: SANS, fontSize: 12, boxShadow: "0 4px 14px rgba(0,0,0,.06)" };
+
+  const RateTip = ({ active, payload, label }) => active && payload && payload.length ? (
+    <div style={tipBox}>
+      <div style={{ color: C.muted, marginBottom: 2 }}>År {(+label).toFixed(1)}</div>
+      {payload.map((p) => <div key={p.dataKey} style={{ color: p.color, fontFamily: MONO }}>{p.name}: {fmtPct(p.value)}</div>)}
+    </div>) : null;
+  const PayTip = ({ active, payload, label }) => active && payload && payload.length ? (
+    <div style={tipBox}>
+      <div style={{ color: C.muted, marginBottom: 2 }}>År {(+label).toFixed(1)}</div>
+      {payload.map((p) => <div key={p.dataKey} style={{ color: p.color, fontFamily: MONO }}>{p.name}: {fmtKr(p.value)}/mån</div>)}
+    </div>) : null;
+  const BarTip = ({ active, payload }) => active && payload && payload.length ? (
+    <div style={tipBox}>
+      <div style={{ color: C.ink, fontWeight: 600 }}>{payload[0].payload.name} ({payload[0].payload.kind})</div>
+      <div style={{ fontFamily: MONO, color: C.ink }}>{fmtKr(payload[0].value)}</div>
+      <div style={{ color: C.faint }}>total ränta, {taxNote}</div>
+    </div>) : null;
+
+  return (
+    <div style={{ background: C.ground, color: C.ink, fontFamily: SANS, minHeight: "100%" }}>
+      <div className="mx-auto px-4 py-6" style={{ maxWidth: 1040 }}>
+
+        <header className="mb-5">
+          <div style={{ fontFamily: MONO, color: C.teal, fontSize: 12, letterSpacing: 1 }}>BOLÅN · 20 ÅR · RÖRLIGT vs BUNDET</div>
+          <h1 style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.1, marginTop: 6 }}>Vad kostar bindningstiden – egentligen?</h1>
+          <p style={{ color: C.muted, marginTop: 8, maxWidth: 660, fontSize: 15 }}>
+            Rita räntan år för år och se vad du hade betalat med olika bindningstider. Röda tråden:
+            bundna räntor speglar redan vad marknaden tror om framtiden – så bindning vinner bara när verkligheten överraskar.
+          </p>
+        </header>
+
+        <button onClick={() => setShowHow((s) => !s)} className="flex items-center gap-2 w-full text-left mb-4" style={{ ...card, padding: "10px 14px", cursor: "pointer" }}>
+          <Info size={16} color={C.teal} />
+          <span style={{ fontWeight: 600, fontSize: 14 }}>Så läser du diagrammet</span>
+          <span className="ml-auto">{showHow ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
+        </button>
+        {showHow && (
+          <div style={{ ...card, padding: 16 }} className="mb-5">
+            <ul style={{ color: C.muted, fontSize: 14, lineHeight: 1.6 }} className="space-y-2">
+              <li><b style={{ color: C.ink }}>Rörlig ränta</b> följer kurvan du ritar (sätts om var tredje månad).</li>
+              <li><b style={{ color: C.ink }}>Bunden ränta</b> låses för hela perioden till marknadens förväntan om snitträntan framåt, plus en premie.</li>
+              <li><b style={{ color: C.ink }}>Marknadens framförhållning</b> är kärnan: hur mycket av rörelsen de bundna räntorna redan prisat in. Vid 100 % kan bindning aldrig vinna – bara vid överraskningar.</li>
+              <li>Färgen går från <span style={{ color: C.teal }}>kallt (rörligt)</span> till <span style={{ color: C.warm }}>varmt (lång bindning)</span> = hur mycket trygghet du köper. Allt är illustrativt, inte en prognos.</li>
+            </ul>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+          {/* Scenario — draw it */}
+          <div style={{ ...card, padding: 16 }}>
+            <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
+              <Pencil size={15} color={C.teal} />
+              <div style={{ fontWeight: 600, fontSize: 14 }}>Rita räntebanan, år för år</div>
+            </div>
+            <p style={{ fontSize: 12, color: C.faint, marginBottom: 8 }}>Dra i fältet för att sätta varje års rörliga ränta — eller välj ett scenario.</p>
+            <RateEditor rates={rates} setRates={setRates} onUserEdit={() => setActivePreset(null)} />
+            <div style={{ textAlign: "center", fontSize: 11, color: C.faint, marginTop: 2 }}>lånets år</div>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {Object.keys(PRESETS).map((name) => {
+                const on = activePreset === name;
+                return (
+                  <button key={name} onClick={() => applyPreset(name)} style={{
+                    fontSize: 12, padding: "5px 10px", borderRadius: 999, cursor: "pointer",
+                    border: `1px solid ${on ? C.teal : C.border}`, background: on ? C.tealSoft : C.surfaceAlt,
+                    color: on ? C.teal : C.muted, fontWeight: on ? 600 : 500,
+                  }}>{name}</button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Loan + foresight */}
+          <div style={{ ...card, padding: 16 }}>
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>Ditt lån & marknaden</div>
+            <SliderRow label="Lån" value={loan} min={500000} max={10000000} step={100000} onChange={setLoan} fmt={(v) => (v / 1000).toLocaleString("sv-SE") + " tkr"} />
+            <SliderRow label="Amort." value={amort} min={0} max={4} step={0.5} onChange={setAmort} fmt={(v) => v.toFixed(1).replace(".", ",") + " %"} />
+            <div style={{ borderTop: `1px solid ${C.borderSoft}`, marginTop: 8, paddingTop: 10 }}>
+              <div className="flex items-center justify-between" style={{ marginBottom: 2 }}>
+                <span style={{ fontSize: 13, color: C.ink, fontWeight: 600 }}>Marknadens framförhållning</span>
+                <span style={{ fontFamily: MONO, fontSize: 13 }}>{Math.round(foresight * 100)} %</span>
+              </div>
+              <input type="range" min={0} max={1} step={0.05} value={foresight} onChange={(e) => setForesight(parseFloat(e.target.value))} className="w-full" style={{ accentColor: C.warm }} />
+              <div className="flex justify-between" style={{ fontSize: 11, color: C.faint }}><span>Överraskas</span><span>Förutser allt</span></div>
+              <div style={{ fontSize: 12, marginTop: 6, lineHeight: 1.45, color: fhBand.c, fontWeight: 500 }}>{fhBand.t}</div>
+              <button onClick={() => setShowFhelp((s) => !s)} className="flex items-center gap-1" style={{ marginTop: 8, cursor: "pointer", color: C.teal, fontSize: 12, fontWeight: 600, background: "none", border: "none", padding: 0 }}>
+                Vad betyder det? {showFhelp ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+              {showFhelp && (
+                <div style={{ marginTop: 8, padding: 12, background: C.surfaceAlt, borderRadius: 10, border: `1px solid ${C.borderSoft}`, fontSize: 12.5, color: C.muted, lineHeight: 1.5 }}>
+                  <p style={{ marginBottom: 8 }}>Den <b style={{ color: C.ink }}>bundna räntan är marknadens bästa gissning</b> om vart den rörliga räntan är på väg under bindningstiden, plus en liten premie. Reglaget styr hur bra den gissningen är.</p>
+                  <p style={{ marginBottom: 8 }}>En uppgång som alla ser komma är därför <b style={{ color: C.ink }}>redan inbakad</b> i den bundna räntan – du kan inte låsa billigt strax före den. Bindning lönar sig bara om räntan blir <i>högre</i> än gissningen.</p>
+                  <p style={{ marginBottom: 10 }}>Som ett paraply: säger prognosen redan regn är paraplyerna redan dyra. Du vinner bara om det regnar oväntat.</p>
+                  <div className="flex gap-2" style={{ alignItems: "flex-start", marginBottom: 6 }}>
+                    <span style={{ fontFamily: MONO, color: C.warm, fontWeight: 700, minWidth: 40 }}>100 %</span>
+                    <span>Marknaden gissar perfekt. Bindning kan aldrig vinna, bara kosta premien extra. Ungefär så verkligheten ser ut – därför vinner rörligt nästan alltid.</span>
+                  </div>
+                  <div className="flex gap-2" style={{ alignItems: "flex-start" }}>
+                    <span style={{ fontFamily: MONO, color: C.win, fontWeight: 700, minWidth: 40 }}>lågt</span>
+                    <span>Marknaden överraskas. Binder du strax före en oväntad topp vinner du – så var det 2022.</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 mt-3" style={{ borderTop: `1px solid ${C.borderSoft}`, paddingTop: 10 }}>
+              {[["Före skatteavdrag", false], ["Efter ränteavdrag (30 %)", true]].map(([lab, val]) => {
+                const on = afterTax === val;
+                return (
+                  <button key={lab} onClick={() => setAfterTax(val)} style={{
+                    fontSize: 12, padding: "5px 10px", borderRadius: 8, cursor: "pointer",
+                    border: `1px solid ${on ? C.teal : C.border}`, background: on ? C.tealSoft : C.surfaceAlt,
+                    color: on ? C.teal : C.muted, fontWeight: on ? 600 : 500,
+                  }}>{lab}</button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Verdict */}
+        <div style={{ ...card, padding: 16 }} className="mb-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+            <div style={{ background: C.surfaceAlt, borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 11, color: C.faint, textTransform: "uppercase", letterSpacing: .5 }}>Billigast</div>
+              <div className="flex items-center gap-1" style={{ marginTop: 4 }}>
+                <Crown size={15} color={C.win} /><span style={{ fontWeight: 700, fontSize: 18 }}>{cheapest.label}</span>
+                <span style={{ color: C.muted, fontSize: 12 }}>{cheapest.kind}</span>
+              </div>
+            </div>
+            <div style={{ background: C.surfaceAlt, borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 11, color: C.faint, textTransform: "uppercase", letterSpacing: .5 }}>Dyrast − billigast</div>
+              <div style={{ fontFamily: MONO, fontWeight: 700, fontSize: 18, marginTop: 4 }}>{fmtKr(spread)}</div>
+              <div style={{ fontSize: 11, color: C.faint }}>över hela perioden</div>
+            </div>
+            <div style={{ background: C.surfaceAlt, borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 11, color: C.faint, textTransform: "uppercase", letterSpacing: .5 }}>{selected.label}-bindning vs rörligt</div>
+              <div style={{ fontFamily: MONO, fontWeight: 700, fontSize: 18, marginTop: 4, color: selVsVar > 0 ? C.warm : C.win }}>{selVsVar > 0 ? "+" : "−"}{fmtKr(Math.abs(selVsVar))}</div>
+              <div style={{ fontSize: 11, color: C.faint }}>{selVsVar > 0 ? "dyrare" : "billigare"}</div>
+            </div>
+          </div>
+          <div className="flex gap-2" style={{ fontSize: 13.5, color: C.muted, lineHeight: 1.5 }}>
+            <Zap size={16} color={C.warm} className="shrink-0" style={{ marginTop: 2 }} /><span>{lesson}</span>
+          </div>
+        </div>
+
+        {/* Total cost bars */}
+        <div style={{ ...card, padding: 16 }} className="mb-5">
+          <div style={{ fontWeight: 600, fontSize: 15 }}>Total räntekostnad över 20 år</div>
+          <div style={{ fontSize: 12, color: C.faint, marginBottom: 8 }}>{taxNote} · grön ram = billigast</div>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={model.costData} margin={{ top: 16, right: 8, left: 4, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderSoft} vertical={false} />
+              <XAxis dataKey="name" tick={{ fill: C.muted, fontSize: 12 }} axisLine={{ stroke: C.border }} tickLine={false} />
+              <YAxis tickFormatter={(v) => fmtK(v)} tick={{ fill: C.faint, fontSize: 11, fontFamily: MONO }} axisLine={false} tickLine={false} width={44} />
+              <Tooltip content={<BarTip />} cursor={{ fill: "rgba(15,139,134,.06)" }} />
+              <Bar dataKey="total" radius={[6, 6, 0, 0]} isAnimationActive={false}
+                label={{ position: "top", fill: C.muted, fontSize: 10, fontFamily: MONO, formatter: (v) => fmtK(v) }}>
+                {model.costData.map((d, i) => <Cell key={i} fill={d.color} stroke={d.isMin ? C.win : "none"} strokeWidth={d.isMin ? 2.5 : 0} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Table */}
+        <div style={{ ...card, padding: 16 }} className="mb-5 overflow-x-auto">
+          <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 10 }}>Siffrorna i detalj</div>
+          <table className="w-full" style={{ fontSize: 13, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ color: C.faint, fontSize: 11, textTransform: "uppercase", letterSpacing: .4 }}>
+                <th className="text-left" style={{ padding: "6px 8px" }}>Bindning</th>
+                <th className="text-right" style={{ padding: "6px 8px" }}>Snittränta</th>
+                <th className="text-right" style={{ padding: "6px 8px" }}>Total ränta</th>
+                <th className="text-right" style={{ padding: "6px 8px" }}>vs rörligt</th>
+                <th className="text-right" style={{ padding: "6px 8px" }}>Högsta kr/mån</th>
+              </tr>
+            </thead>
+            <tbody style={{ fontFamily: MONO }}>
+              {model.results.map((r) => {
+                const d = r.totalShown - variable.totalShown;
+                const isMin = r.key === cheapest.key;
+                return (
+                  <tr key={r.key} style={{ borderTop: `1px solid ${C.borderSoft}`, background: isMin ? "rgba(27,156,94,.05)" : "transparent" }}>
+                    <td style={{ padding: "8px 8px", fontFamily: SANS }}>
+                      <span className="inline-flex items-center gap-2">
+                        <span style={{ width: 9, height: 9, borderRadius: 2, background: r.color, display: "inline-block" }} />
+                        <span style={{ fontWeight: isMin ? 700 : 500 }}>{r.label}</span>
+                        {isMin && <Crown size={13} color={C.win} />}
+                      </span>
+                    </td>
+                    <td className="text-right" style={{ padding: "8px 8px" }}>{fmtPct(r.avgRate)}</td>
+                    <td className="text-right" style={{ padding: "8px 8px", fontWeight: isMin ? 700 : 400 }}>{fmtKr(r.totalShown)}</td>
+                    <td className="text-right" style={{ padding: "8px 8px", color: d > 1 ? C.warm : d < -1 ? C.win : C.faint }}>{Math.abs(d) < 1 ? "—" : (d > 0 ? "+" : "−") + fmtK(Math.abs(d))}</td>
+                    <td className="text-right" style={{ padding: "8px 8px", color: C.muted }}>{fmtKr(r.maxPay)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Binding selector */}
+        <div className="flex items-center gap-2 flex-wrap mb-3">
+          <span style={{ fontSize: 13, color: C.muted }}>Jämför rörligt mot:</span>
+          {BIND.filter((b) => b.key !== "3m").map((b) => {
+            const on = selectedKey === b.key;
+            return (
+              <button key={b.key} onClick={() => setSelectedKey(b.key)} style={{
+                fontSize: 12, padding: "4px 11px", borderRadius: 999, cursor: "pointer",
+                border: `1px solid ${on ? b.color : C.border}`, background: on ? b.color : C.surface,
+                color: on ? "#fff" : C.muted, fontWeight: on ? 600 : 500,
+              }}>{b.label}</button>
+            );
+          })}
+        </div>
+
+        {/* Rate path: short vs locked */}
+        <div style={{ ...card, padding: 16 }} className="mb-5">
+          <div style={{ fontWeight: 600, fontSize: 15 }}>Räntan du faktiskt betalar</div>
+          <div className="flex gap-4 flex-wrap" style={{ fontSize: 12, color: C.muted, margin: "6px 0 4px" }}>
+            <span className="inline-flex items-center gap-1"><span style={{ width: 16, height: 3, background: C.teal, display: "inline-block", borderRadius: 2 }} /> Rörlig (3 mån)</span>
+            <span className="inline-flex items-center gap-1"><span style={{ width: 16, height: 3, background: selected.color, display: "inline-block", borderRadius: 2 }} /> {selected.label} bunden</span>
+          </div>
+          <ResponsiveContainer width="100%" height={250}>
+            <LineChart data={model.ratePath} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderSoft} vertical={false} />
+              <XAxis dataKey="year" type="number" domain={[0, 20]} ticks={[0, 5, 10, 15, 20]} tickFormatter={(v) => "år " + v} tick={{ fill: C.faint, fontSize: 11, fontFamily: MONO }} axisLine={{ stroke: C.border }} tickLine={false} />
+              <YAxis tickFormatter={(v) => v + "%"} tick={{ fill: C.faint, fontSize: 11, fontFamily: MONO }} axisLine={false} tickLine={false} width={38} />
+              <Tooltip content={<RateTip />} />
+              <Line dataKey="short" name="Rörlig (3 mån)" type="stepAfter" stroke={C.teal} strokeWidth={2.4} dot={false} isAnimationActive={false} />
+              <Line dataKey="locked" name={`${selected.label} bunden`} type="stepAfter" stroke={selected.color} strokeWidth={2.4} dot={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+          <p style={{ fontSize: 12.5, color: C.muted, marginTop: 6, lineHeight: 1.45 }}>Där den bundna linjen ligger <i>under</i> den rörliga tjänar du på att ha bundit – där den ligger över betalar du för tryggheten.</p>
+        </div>
+
+        {/* Payment volatility */}
+        <div style={{ ...card, padding: 16 }} className="mb-5">
+          <div className="flex items-center gap-2"><Shield size={16} color={C.warm} /><div style={{ fontWeight: 600, fontSize: 15 }}>Hur mycket svänger månadskostnaden?</div></div>
+          <div style={{ fontSize: 12, color: C.faint, margin: "4px 0 6px" }}>ränta + amortering, före skatteavdrag</div>
+          <ResponsiveContainer width="100%" height={230}>
+            <LineChart data={model.paymentData} margin={{ top: 6, right: 10, left: 6, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.borderSoft} vertical={false} />
+              <XAxis dataKey="year" type="number" domain={[0, 20]} ticks={[0, 5, 10, 15, 20]} tickFormatter={(v) => "år " + v} tick={{ fill: C.faint, fontSize: 11, fontFamily: MONO }} axisLine={{ stroke: C.border }} tickLine={false} />
+              <YAxis tickFormatter={(v) => fmtK(v)} tick={{ fill: C.faint, fontSize: 11, fontFamily: MONO }} axisLine={false} tickLine={false} width={46} />
+              <Tooltip content={<PayTip />} />
+              <Line dataKey="variable" name="Rörlig (3 mån)" stroke={C.teal} strokeWidth={2.2} dot={false} isAnimationActive={false} />
+              <Line dataKey="selected" name={`${selected.label} bunden`} stroke={selected.color} strokeWidth={2.2} dot={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+          <p style={{ fontSize: 12.5, color: C.muted, marginTop: 6, lineHeight: 1.45 }}>Den jämnare linjen är den pålitliga vinsten med bindning: högsta månadskostnad blir <b style={{ color: C.ink, fontFamily: MONO }}>{fmtKr(selected.maxPay)}</b> mot <b style={{ color: C.ink, fontFamily: MONO }}>{fmtKr(variable.maxPay)}</b> för rörligt. Det värdet finns oavsett vem som ”vinner” på totalen.</p>
+        </div>
+
+        {/* Advanced */}
+        <button onClick={() => setShowAdv((s) => !s)} className="flex items-center gap-2 w-full text-left mb-3" style={{ ...card, padding: "10px 14px", cursor: "pointer" }}>
+          <span style={{ fontWeight: 600, fontSize: 14 }}>Avancerat: räntepremier</span>
+          <span className="ml-auto">{showAdv ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
+        </button>
+        {showAdv && (
+          <div style={{ ...card, padding: 16 }} className="mb-5">
+            <p style={{ fontSize: 13, color: C.muted, marginBottom: 8, lineHeight: 1.45 }}>Premien är påslaget den bundna räntan har utöver marknadens förväntan – ”försäkringspremien”. Längre bindning brukar ha högre premie. Värdena är illustrativa.</p>
+            {BIND.filter((b) => b.key !== "3m").map((b) => (
+              <SliderRow key={b.key} label={b.label} value={premiums[b.key]} min={0} max={1.5} step={0.05}
+                onChange={(v) => setPremiums((p) => ({ ...p, [b.key]: v }))} fmt={(v) => "+" + v.toFixed(2).replace(".", ",")} accent={b.color} />
+            ))}
+          </div>
+        )}
+
+        <p style={{ fontSize: 11.5, color: C.faint, lineHeight: 1.5 }}>
+          Förenklad modell för att bygga intuition, inte en prognos eller finansiell rådgivning. Räntebana, premier och amortering
+          är antaganden du själv styr. I verkligheten erbjuds sällan 20-åriga bundna lån (oftast max 10 år), och de exakta utfallen
+          beror helt på vart räntan faktiskt tar vägen.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+</body>
+</html>
